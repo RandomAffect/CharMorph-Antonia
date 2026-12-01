@@ -1,0 +1,62 @@
+name: Release Antonia
+
+on:
+  push:
+    tags:
+      - 'blender-5.2.lts-dev.[0-9]+'
+      - 'antonia-*'
+
+concurrency:
+  group: release-${{ github.ref }}
+
+permissions:
+  contents: write
+
+env:
+  DATABASE_REVISION: 4d68ed9579bae47a47409378d80063a32bc76014
+  DEV_TAG_PATTERN: '^blender-5[.]2[.]lts-dev[.][0-9]+$'
+  RELEASE_ASSET: antonia-${{ github.ref_name }}.zip
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: RandomAffect/CharMorph-db
+          ref: ${{ env.DATABASE_REVISION }}
+          path: database
+          persist-credentials: false
+      - name: Build Antonia ZIP
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          [[ "$RELEASE_TAG" =~ $DEV_TAG_PATTERN ]] || test "$RELEASE_TAG" = "antonia-${DATABASE_REVISION:0:12}"
+          test "$(git -C database rev-parse HEAD)" = "$DATABASE_REVISION"
+          python3 scripts/build_antonia_zip.py database "dist/$RELEASE_ASSET"
+      - name: Publish release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          if assets=$(gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name'); then
+            if grep -Fxq -- "$RELEASE_ASSET" <<< "$assets"; then
+              gh release download "$RELEASE_TAG" --pattern "$RELEASE_ASSET" --output dist/existing.zip
+              cmp "dist/$RELEASE_ASSET" dist/existing.zip
+            else
+              gh release upload "$RELEASE_TAG" "dist/$RELEASE_ASSET"
+            fi
+          else
+            release_options=()
+            if [[ "$RELEASE_TAG" =~ $DEV_TAG_PATTERN ]]; then
+              release_options+=(--latest)
+            fi
+            checksum=$(sha256sum "dist/$RELEASE_ASSET" | cut -d ' ' -f 1)
+            gh release create "$RELEASE_TAG" "dist/$RELEASE_ASSET" --verify-tag "${release_options[@]}" \
+              --title "Antonia ${RELEASE_TAG#antonia-}" \
+              --notes "Built from CharMorph-db ${DATABASE_REVISION}. SHA-256: ${checksum}."
+          fi

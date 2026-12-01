@@ -13,7 +13,6 @@ permissions:
   contents: write
 
 env:
-  DATABASE_REVISION: 4d68ed9579bae47a47409378d80063a32bc76014
   DEV_TAG_PATTERN: '^blender-5[.]2[.]lts-dev[.][0-9]+$'
   RELEASE_ASSET: antonia-${{ github.ref_name }}.zip
 
@@ -27,18 +26,24 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: RandomAffect/CharMorph-db
-          ref: ${{ env.DATABASE_REVISION }}
+          ref: ${{ github.ref }}
           path: database
           persist-credentials: false
       - name: Build Antonia ZIP
+        id: build
         env:
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          [[ "$RELEASE_TAG" =~ $DEV_TAG_PATTERN ]] || test "$RELEASE_TAG" = "antonia-${DATABASE_REVISION:0:12}"
-          test "$(git -C database rev-parse HEAD)" = "$DATABASE_REVISION"
+          database_revision=$(git -C database rev-parse HEAD)
+          if [[ ! "$RELEASE_TAG" =~ $DEV_TAG_PATTERN && "$RELEASE_TAG" != "antonia-${database_revision:0:12}" ]]; then
+            printf 'Release tag %s does not match CharMorph-db commit %s.\n' "$RELEASE_TAG" "$database_revision" >&2
+            exit 1
+          fi
           python3 scripts/build_antonia_zip.py database "dist/$RELEASE_ASSET"
+          printf 'database_revision=%s\n' "$database_revision" >> "$GITHUB_OUTPUT"
       - name: Publish release asset
         env:
+          DATABASE_REVISION: ${{ steps.build.outputs.database_revision }}
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ github.ref_name }}
